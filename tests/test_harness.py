@@ -245,5 +245,19 @@ class TestVerificationSuite(unittest.TestCase):
         self.assertGreater(tr["final_recall"], 0.95)
 
 
+    def test_demo_script_runs_cleanly(self):
+        import io
+        from contextlib import redirect_stdout
+        import demo
+
+        buf = io.StringIO()
+        with redirect_stdout(buf):
+            demo.run_demo(step_mode=False, color=False)
+        out = buf.getvalue()
+        self.assertIn("CORE 2x2 BENCHMARK", out)
+        self.assertIn("MNAR STRESS TEST", out)
+        self.assertIn("BLOCK", out)
+
+
 if __name__ == "__main__":
     unittest.main()

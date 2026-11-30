@@ -43,7 +43,10 @@ Every test case runs as a **matched pair** (reference alongside candidate, count
 ## Quick Start
 
 ```bash
-# Run all four deterministic verification experiments (zero dependencies)
+# Live 60-second stage demo (projector-friendly; add --step to pause between beats)
+python3 demo.py
+
+# Run all four deterministic verification experiments and write results.json
 python3 paired_fixture.py --out results.json
 
 # Run unit tests
