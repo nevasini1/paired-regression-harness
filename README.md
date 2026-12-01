@@ -43,7 +43,10 @@ Every test case runs as a **matched pair** (reference alongside candidate, count
 ## Quick Start
 
 ```bash
-# Live 60-second stage demo (projector-friendly; add --step to pause between beats)
+# Interactive browser CI Gate Console (192-pair live heatmap + raw diff + reruns)
+python3 demo.py --web
+
+# Live 3-PR animated terminal CI pipeline (add --step to pause between PRs)
 python3 demo.py
 
 # Run all four deterministic verification experiments and write results.json

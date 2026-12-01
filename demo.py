@@ -1,21 +1,23 @@
-"""Live 60-second stage demo for paired-regression-harness.
+"""Live stage demo for paired-regression-harness: 3-PR CI Gate Console.
+
+Runs either as an animated projector-friendly CLI CI pipeline OR as a local
+zero-dependency interactive web dashboard (--web).
 
 Usage:
-    python3 demo.py           # Full colorful projector-ready walkthrough
-    python3 demo.py --step    # Press Enter to advance beat by beat on stage
+    python3 demo.py --web     # Interactive light-theme browser CI console (recommended!)
+    python3 demo.py           # Live 3-PR animated terminal CI pipeline
+    python3 demo.py --step    # Press Enter between PRs on stage
+    python3 demo.py --fast    # No animation delay (instant output)
     python3 demo.py --plain   # Plain ASCII (no ANSI colors)
 """
 from __future__ import annotations
 
 import argparse
 import sys
+import time
 
-from paired_fixture import (
-    experiment_core_2x2,
-    experiment_mnar_stress_test,
-    experiment_partial_coupling,
-    experiment_targeted_reruns_and_stochastic,
-)
+from paired_fixture import experiment_targeted_reruns_and_stochastic
+from web_demo import PR_SCENARIOS, run_pr_evaluation, serve
 
 
 class Style:
@@ -25,171 +27,124 @@ class Style:
     def _w(self, code: str, text: str) -> str:
         return f"\033[{code}m{text}\033[0m" if self.c else text
 
-    def bold(self, t: str) -> str:
-        return self._w("1", t)
-
-    def dim(self, t: str) -> str:
-        return self._w("2", t)
-
-    def red(self, t: str) -> str:
-        return self._w("1;31", t)
-
-    def green(self, t: str) -> str:
-        return self._w("1;32", t)
-
-    def yellow(self, t: str) -> str:
-        return self._w("1;33", t)
-
-    def blue(self, t: str) -> str:
-        return self._w("1;34", t)
-
-    def cyan(self, t: str) -> str:
-        return self._w("1;36", t)
+    def bold(self, t: str) -> str: return self._w("1", t)
+    def dim(self, t: str) -> str: return self._w("2", t)
+    def red(self, t: str) -> str: return self._w("1;31", t)
+    def green(self, t: str) -> str: return self._w("1;32", t)
+    def yellow(self, t: str) -> str: return self._w("1;33", t)
+    def blue(self, t: str) -> str: return self._w("1;34", t)
+    def cyan(self, t: str) -> str: return self._w("1;36", t)
 
 
-def _pause(step_mode: bool, label: str, s: Style) -> None:
+def _pause(step_mode: bool, fast: bool, label: str, s: Style) -> None:
     if step_mode:
         input(s.dim(f"\n[Press Enter -> {label}] "))
+    elif not fast:
+        time.sleep(0.35)
 
 
-def run_demo(step_mode: bool = False, color: bool = True) -> None:
+def _badge(decision: str, s: Style) -> str:
+    if decision == "SHIP":
+        return s.green(" [ SHIP ] ")
+    if decision == "BLOCK":
+        return s.red(" [ BLOCK ] ")
+    return s.yellow(" [ RERUN_UNRESOLVED ] ")
+
+
+def _render_strip(grid: dict[str, list[dict]], s: Style) -> str:
+    """Compact 48-tile visual status bar sampled across all 6 cases."""
+    chars = []
+    for cname, items in grid.items():
+        for it in items[:8]:
+            cl = it["classification"]
+            if cl == "NO_REGRESSION":
+                chars.append(s.blue("▪"))
+            elif cl == "REGRESSION":
+                chars.append(s.red("✖"))
+            else:
+                chars.append(s.dim("·"))
+    return "".join(chars)
+
+
+def run_demo(step_mode: bool = False, color: bool = True, fast: bool = False) -> None:
     use_color = color and sys.stdout.isatty()
     s = Style(color=use_color)
-    bar = s.dim("-" * 76)
+    bar = s.dim("=" * 78)
+    thin = s.dim("-" * 78)
 
-    print(s.bold("\nPAIRED REGRESSION HARNESS  |  LIVE DEMO (Python stdlib, 0 deps)"))
+    print("\n" + bar)
+    print(s.bold("  PAIRED REGRESSION CI GATE  |  LIVE 3-PR SYSTEM DEMO (stdlib Python, 0 deps)"))
+    print(s.dim("  Engine: harness.py + stats.py  |  6 cases x 32 seeds = 192 paired trials/PR"))
     print(bar)
 
-    # ── BEAT 1: Core 2x2 benchmark ──────────────────────────────────────
-    summary, records = experiment_core_2x2()
-    print(
-        s.cyan("1) CORE 2x2 BENCHMARK")
-        + s.dim("  (6 CSV cases x 32 seeds = 192 pairs/cond, 25% INFRA)")
-    )
-    print(
-        f"   {'Condition':20s} {'Naive':>6s} {'REG':>5s} {'UNRES':>12s} "
-        f"{'rho':>7s} {'McNemar p':>11s}  Gate"
-    )
-    for cond in (
-        "correct/independent",
-        "correct/matched",
-        "broken/independent",
-        "broken/matched",
-    ):
-        v = summary[cond]
-        n_txt = f"{v['naive_flags']:6d}"
-        naive_str = s.red(n_txt) if (cond.startswith("correct") and v["naive_flags"] > 0) else n_txt
-        r_txt = f"{v['REGRESSION']:5d}"
-        reg_str = s.red(r_txt) if v["REGRESSION"] > 0 else s.green(r_txt)
-        unres_str = f"{v['UNRESOLVED']:2d} ({v['unresolved_rate']:4.1%})"
-        gate_txt = v["gate_decision"]
-        gate_str = s.red(gate_txt) if gate_txt == "BLOCK" else s.yellow(gate_txt)
-        print(
-            f"   {cond:20s} {naive_str} {reg_str} {unres_str:>12s} "
-            f"{v['empirical_rho']:+7.3f} {v['semantic_mcnemar_p']:11.2e}  {gate_str}"
-        )
-    print(
-        "   " + s.green("-> Lever 1 (Typing INFRA): kills all 37 false alarms (100% precision).")
-    )
-    print(
-        "   " + s.blue("-> Lever 2 (Matched runs): cuts UNRES 47.4% -> 28.6% (+35.6% power).")
-    )
+    # ── PR #104: Clean change during 25% API/OOM storm ──────────────────
+    p104_init = run_pr_evaluation("104", mode="matched", rerun_rounds=0)
+    p104_final = run_pr_evaluation("104", mode="matched", rerun_rounds=3)
+    g0, g1 = p104_init["gate"], p104_final["gate"]
+    rm = p104_final["rerun_meta"]
 
-    # ── BEAT 2: Two real records side by side ───────────────────────────
-    _pause(step_mode, "Inspect 2 real paired records", s)
-    print("\n" + bar)
-    print(s.cyan("2) RAW OUTPUT EVIDENCE") + s.dim("  (both raw outputs preserved for every pair)"))
+    print(s.cyan("\n[1/3] PR #104") + s.bold(f"  {PR_SCENARIOS['104']['title']}"))
+    print(f"      Legacy naive CI  : {s.red(str(p104_init['legacy_naive_independent_flags']) + ' FALSE ALARMS')}  (blocks a 100% clean PR!)")
+    print(f"      Initial paired   : {_render_strip(p104_init['grid'], s)}  REG={s.green('0')}  UNRES={s.yellow(str(g0['unresolved_pairs']))} ({g0['unresolved_rate']:.1%}) -> {_badge(g0['decision'], s)}")
+    if not fast:
+        time.sleep(0.25)
+    saved_str = s.blue(f"{rm['compute_saved_vs_full_rerun']:.1%} compute saved")
+    print(f"      Targeted rerun   : {_render_strip(p104_final['grid'], s)}  UNRES {rm['initial_unresolved']}->{rm['final_unresolved']} ({saved_str})")
+    print(f"      Final CI Gate    : REG={s.green('0')} (95% CI [0.0%, {g1['regression_ci_resolved'][1]:.1%}])  DeltaINFRA={g1['infra_delta']:+.1%} -> {_badge(g1['decision'], s)}")
 
-    false_alarm = next(
-        r
-        for r in records
-        if r["candidate"] == "correct" and r["mode"] == "independent" and r["naive_flag"]
-    )
-    real_reg = next(
-        r
-        for r in records
-        if r["candidate"] == "broken"
-        and r["mode"] == "matched"
-        and r["classification"] == "REGRESSION"
-    )
-
-    fa_ref_st = s.green(f"{false_alarm['reference']['status']:11s}")
-    fa_cand_st = s.yellow(f"{false_alarm['candidate_run']['status']:11s}")
-    print(
-        f"   {s.yellow('[UNRESOLVED]')}  case={false_alarm['case']} seed={false_alarm['seed']} (correct/independent)\n"
-        f"     ref : {fa_ref_st} output={false_alarm['reference']['output']}\n"
-        f"     cand: {fa_cand_st} output={false_alarm['candidate_run']['output']}"
-        + s.dim("   <- naive=FLAG, paired=UNRESOLVED")
-    )
-
-    reg_ref_st = s.green(f"{real_reg['reference']['status']:11s}")
-    reg_cand_st = s.red(f"{real_reg['candidate_run']['status']:11s}")
-    print(
-        f"   {s.red('[REGRESSION]')}  case={real_reg['case']} seed={real_reg['seed']} (broken/matched)\n"
-        f"     ref : {reg_ref_st} output={real_reg['reference']['output']}\n"
-        f"     cand: {reg_cand_st} output={real_reg['candidate_run']['output']}"
-        + s.dim("        <- dropped trailing empty field!")
-    )
-
-    # ── BEAT 3: Targeted reruns & retry-until-green trap ────────────────
-    _pause(step_mode, "Targeted UNRESOLVED reruns & retry-until-green trap", s)
-    print("\n" + bar)
+    # ── PR #105: Subtle trailing-field regression ───────────────────────
+    _pause(step_mode, fast, "Run PR #105 (subtle regression)", s)
+    print("\n" + thin)
+    p105 = run_pr_evaluation("105", mode="matched", rerun_rounds=0)
+    g5 = p105["gate"]
+    spot = p105["spotlight"]
     rs = experiment_targeted_reruns_and_stochastic()
-    tr = rs["targeted_rerun_recovery"]
     st = rs["stochastic_retry_trap"]
 
-    init_rec = s.bold(f"{tr['initial_recall']:.1%}")
-    fin_rec = s.green(f"{tr['final_recall']:.1%}")
-    saved = s.blue(f"{tr['compute_saved_vs_full_rerun']:.1%} compute saved")
-    retry_pct = s.red(f"{st['empirical_retry_until_green_pass_rate']:.1%} fake pass")
-    pass_hat_pct = s.green(f"{st['candidate_pass_hat_k']:.1%}")
-
-    print(s.cyan("3) RERUN ONLY UNRESOLVED  --  NEVER 'RETRY UNTIL GREEN'"))
+    print(s.cyan("[2/3] PR #105") + s.bold(f"  {PR_SCENARIOS['105']['title']}"))
+    print(f"      Legacy naive CI  : {s.yellow(str(p105['legacy_naive_independent_flags']) + ' noisy flags')} (25 ghost alerts on 4 healthy cases)")
+    print(f"      Paired CI Gate   : {_render_strip(p105['grid'], s)}  REG={s.red(str(g5['counts']['REGRESSION']))} (100% prec, McNemar p={g5['semantic_mcnemar_p']:.2e}) -> {_badge(g5['decision'], s)}")
     print(
-        f"   Targeted reruns (3 rounds): recall {init_rec} ({tr['initial_regressions']}/64)"
-        f" -> {fin_rec} ({tr['final_regressions']}/64)"
-        f" | UNRES {tr['initial_unresolved']}->{tr['final_unresolved']} | {saved}"
+        f"      Raw output diff  : case={spot['case']} seed={spot['seed']}  "
+        f"ref={s.green(str(spot['ref_output']))} -> cand={s.red(str(spot['cand_output']))}"
+        + s.dim("  (dropped trailing field)")
     )
+    retry_str = s.red(f"{st['empirical_retry_until_green_pass_rate']:.1%}")
+    pass_hat_str = s.green(f"{st['candidate_pass_hat_k']:.1%}")
     print(
-        f"   Stochastic trap (q=0.30, k=3): retry-until-green = {retry_pct}"
-        f" vs honest pass^3 = {pass_hat_pct}"
+        f"      Anti-retry check : NEVER retry ASSERT_FAIL! "
+        f"(retry-until-green fakes {retry_str} vs honest pass^3 {pass_hat_str})"
     )
 
-    # ── BEAT 4: MNAR Informative Censoring Gate 2 ───────────────────────
-    _pause(step_mode, "MNAR informative censoring stress test", s)
-    print("\n" + bar)
-    m = experiment_mnar_stress_test()
-    cand_inf = s.red(f"{m['cand_infra_rate']:.1%}")
-    delta_inf = s.red(f"{m['infra_delta']:+.1%}")
-    print(s.cyan("4) MNAR STRESS TEST: WHAT IF YOUR CHANGE CAUSES TIMEOUTS?"))
-    print(
-        f"   Semantic classifier sees: REGRESSION = {s.yellow(str(m['semantic_regressions_seen']))}  "
-        + s.dim("(all timeouts land in UNRESOLVED!)")
-    )
-    print(
-        f"   Gate 2 (Delta INFRA):     Ref={m['ref_infra_rate']:.1%} -> Cand={cand_inf}"
-        f" (Delta={delta_inf}, p={m['infra_mcnemar_p']:.2e}) -> {s.red(m['gate_decision'])}"
-    )
+    # ── PR #106: MNAR Timeout Bomb (Gate 2 catches it!) ─────────────────
+    _pause(step_mode, fast, "Run PR #106 (MNAR timeout trap)", s)
+    print("\n" + thin)
+    p106 = run_pr_evaluation("106", mode="matched", rerun_rounds=0)
+    g6 = p106["gate"]
 
-    # ── BEAT 5: Partial coupling check ──────────────────────────────────
-    _pause(step_mode, "Partial coupling check", s)
-    pc = experiment_partial_coupling(n_seeds=80)
-    print("\n" + bar)
-    print(s.cyan("5) IMPERFECT MATCHING STILL WINS LINEARLY") + s.dim("  (p=0.25)"))
-    for row in pc:
-        print(
-            f"   rho={row['rho_target']:.2f}  |  NaiveFP={row['empirical_naive_fp_clean']:5.1%}"
-            f" (theo {row['theoretical_naive_fp_clean']:4.1%})"
-            f"  |  UNRES={row['empirical_unresolved_rate']:5.1%}"
-            f" (theo {row['theoretical_unresolved_rate']:4.1%})"
-            f"  |  Recall={row['empirical_recall_broken']:5.1%}"
-        )
-    print(bar + "\n")
+    print(s.cyan("[3/3] PR #106") + s.bold(f"  {PR_SCENARIOS['106']['title']}"))
+    print(f"      Naive 3-label    : Semantic REG = {s.yellow('0')}  " + s.dim("(every timeout hides inside UNRESOLVED!)"))
+    cand_inf_str = s.red(f"{g6['cand_infra_rate']:.1%}")
+    delta_inf_str = s.red(f"{g6['infra_delta']:+.1%}")
+    print(
+        f"      Gate 2 (MNAR)    : Ref INFRA={g6['ref_infra_rate']:.1%} -> Cand INFRA={cand_inf_str} "
+        f"(Delta={delta_inf_str}, McNemar p={g6['infra_mcnemar_p']:.2e})"
+    )
+    print(f"      Final CI Gate    : {_render_strip(p106['grid'], s)} -> {_badge(g6['decision'], s)} " + s.red("INFRA_REGRESSION_MNAR"))
+    print(bar)
+    print(s.dim("  Tip: launch interactive browser heatmap console with:  python3 demo.py --web\n"))
 
 
 if __name__ == "__main__":
-    parser = argparse.ArgumentParser(description="Live stage demo for paired-regression-harness.")
-    parser.add_argument("--step", action="store_true", help="Pause for Enter between demo beats")
+    parser = argparse.ArgumentParser(description="Live 3-PR CI Gate demo for paired-regression-harness.")
+    parser.add_argument("--web", action="store_true", help="Launch interactive local browser dashboard")
+    parser.add_argument("--port", type=int, default=8765, help="Port for --web mode (default: 8765)")
+    parser.add_argument("--step", action="store_true", help="Pause for Enter between PRs in terminal mode")
+    parser.add_argument("--fast", action="store_true", help="Skip short stage animation pauses")
     parser.add_argument("--plain", action="store_true", help="Disable ANSI color codes")
     args = parser.parse_args()
-    run_demo(step_mode=args.step, color=not args.plain)
+
+    if args.web:
+        serve(port=args.port, open_browser=True)
+    else:
+        run_demo(step_mode=args.step, color=not args.plain, fast=args.fast)

@@ -249,14 +249,31 @@ class TestVerificationSuite(unittest.TestCase):
         import io
         from contextlib import redirect_stdout
         import demo
+        from web_demo import run_pr_evaluation
 
         buf = io.StringIO()
         with redirect_stdout(buf):
-            demo.run_demo(step_mode=False, color=False)
+            demo.run_demo(step_mode=False, color=False, fast=True)
         out = buf.getvalue()
-        self.assertIn("CORE 2x2 BENCHMARK", out)
-        self.assertIn("MNAR STRESS TEST", out)
-        self.assertIn("BLOCK", out)
+        self.assertIn("PR #104", out)
+        self.assertIn("PR #105", out)
+        self.assertIn("PR #106", out)
+        self.assertIn("SHIP", out)
+        self.assertIn("INFRA_REGRESSION_MNAR", out)
+
+        # Verify all 3 live web console PR backend endpoints
+        p104_0 = run_pr_evaluation("104", mode="matched", rerun_rounds=0)
+        p104_3 = run_pr_evaluation("104", mode="matched", rerun_rounds=3)
+        p105 = run_pr_evaluation("105", mode="matched", rerun_rounds=0)
+        p106 = run_pr_evaluation("106", mode="matched", rerun_rounds=0)
+
+        self.assertEqual(p104_0["gate"]["decision"], "RERUN_UNRESOLVED")
+        self.assertEqual(p104_3["gate"]["decision"], "SHIP")
+        self.assertEqual(p105["gate"]["decision"], "BLOCK")
+        self.assertEqual(p105["gate"]["counts"]["REGRESSION"], 47)
+        self.assertEqual(p106["gate"]["decision"], "BLOCK")
+        self.assertEqual(p106["gate"]["counts"]["REGRESSION"], 0)
+        self.assertGreater(p106["gate"]["infra_delta"], 0.20)
 
 
 if __name__ == "__main__":
